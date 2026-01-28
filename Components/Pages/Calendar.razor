@@ -1,0 +1,273 @@
+@page "/calendar"
+@using JournalApp.Models
+@using JournalApp.Services
+@inject DatabaseService DbService
+@inject SecurityService Security
+@inject NavigationManager NavManager
+@inject IJSRuntime JSRuntime
+
+<div class="container pb-5">
+    @* --- Header Section --- *@
+    <div class="hero-section p-4 mb-4 rounded shadow-sm">
+        <div class="d-flex justify-content-between align-items-center">
+            <div>
+                <h1 class="fw-bold m-0">Memory Calendar 📅</h1>
+                <p class="opacity-75 m-0">@CurrentMonth.ToString("MMMM yyyy")</p>
+            </div>
+            <div class="btn-group bg-dark p-1 rounded-3">
+                <button class="btn btn-sm btn-outline-light" @onclick="PrevMonth">◀</button>
+                <button class="btn btn-sm btn-outline-light border-start border-end" @onclick="GoToToday">Today</button>
+                <button class="btn btn-sm btn-outline-light" @onclick="NextMonth">▶</button>
+            </div>
+        </div>
+    </div>
+
+    @* --- Calendar Grid --- *@
+    <div class="card border-0 shadow-sm p-3 rounded-4 mb-4 calendar-card">
+        <div class="calendar-grid">
+            @foreach (var dayName in new[] { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" })
+            {
+                <div class="text-muted small fw-bold py-2">@dayName</div>
+            }
+
+            @for (int i = 0; i < OffsetDays; i++)
+            {
+                <div class="calendar-day empty"></div>
+            }
+
+            @for (int day = 1; day <= DaysInMonth; day++)
+            {
+                var dateForCell = new DateTime(CurrentMonth.Year, CurrentMonth.Month, day);
+                var entriesForThisDay = Entries.Where(e => e.CreatedAt.Date == dateForCell.Date).ToList();
+                bool hasEntry = entriesForThisDay.Any();
+                bool isToday = dateForCell.Date == DateTime.Today;
+
+                <div class="calendar-day @(hasEntry ? "has-entry" : "") @(isToday ? "today-glow" : "")"
+                     @onclick="() => HandleDateClick(entriesForThisDay)">
+                    <span class="day-label">@day</span>
+
+                    @if (hasEntry)
+                    {
+                        <div class="entry-dots">
+                            @foreach (var _ in entriesForThisDay.Take(3))
+                            {
+                                <span class="dot"></span>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+
+    @* --- Navigation Button --- *@
+    <div class="text-center">
+        <button class="btn btn-outline-light rounded-pill px-4 fw-bold shadow-sm"
+                @onclick='() => NavManager.NavigateTo("/")'>
+            <i class="bi bi-house-door-fill me-2"></i> Go to Home
+        </button>
+    </div>
+
+    @* --- MODALS --- *@
+
+    @if (EntriesToSelect != null)
+    {
+        <div class="modal-backdrop fade show"></div>
+        <div class="modal d-block" tabindex="-1">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content border-0 shadow-lg rounded-4 bg-dark text-light">
+                    <div class="modal-header border-0">
+                        <h6 class="fw-bold m-0">Memories for this day</h6>
+                        <button class="btn-close btn-close-white" @onclick="() => EntriesToSelect = null"></button>
+                    </div>
+                    <div class="modal-body p-0">
+                        <div class="list-group list-group-flush">
+                            @foreach (var entry in EntriesToSelect)
+                            {
+                                <button class="list-group-item list-group-item-action d-flex justify-content-between p-3 bg-dark text-light"
+                                        @onclick="() => RequestView(entry)">
+                                    <span>@entry.Title</span>
+                                    <span class="badge bg-secondary">@entry.PrimaryMood</span>
+                                </button>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (IsPinPromptOpen)
+    {
+        <div class="modal-backdrop fade show"></div>
+        <div class="modal d-block" tabindex="-1">
+            <div class="modal-dialog modal-sm modal-dialog-centered">
+                <div class="modal-content shadow-lg border-0 rounded-4 bg-dark text-light">
+                    <div class="p-4 text-center">
+                        <i class="bi bi-shield-lock h1 text-warning"></i>
+                        <h5 class="fw-bold">Locked Entry</h5>
+                        <input type="password" maxlength="4"
+                               class="form-control text-center fs-2 my-3 bg-secondary text-light border-0"
+                               @bind="EnteredPin" autofocus />
+                        <button class="btn btn-primary w-100 rounded-3" @onclick="CheckPin">Unlock</button>
+                        <button class="btn btn-link btn-sm text-muted mt-2"
+                                @onclick="() => IsPinPromptOpen = false">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (viewingEntry != null)
+    {
+        <div class="modal-backdrop fade show"></div>
+        <div class="modal d-block" tabindex="-1">
+            <div class="modal-dialog modal-dialog-centered modal-lg">
+                <div class="modal-content shadow-lg border-0 rounded-4 bg-dark text-light">
+                    <div class="modal-header">
+                        <h5 class="fw-bold">@viewingEntry.Title</h5>
+                        <button class="btn-close btn-close-white" @onclick="() => viewingEntry = null"></button>
+                    </div>
+                    <div class="modal-body p-4">
+                        <div class="mb-3">
+                            <span class="badge bg-primary">@viewingEntry.PrimaryMood</span>
+                            <span class="text-muted small ms-2">@viewingEntry.CreatedAt.ToString("f")</span>
+                        </div>
+                        <div class="p-3 bg-secondary rounded-3">
+                            @((MarkupString)viewingEntry.Content)
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+<style>
+    :root {
+        --bg-main: #0f172a;
+        --bg-card: #111827;
+        --bg-soft: #1f2933;
+        --text-main: #e5e7eb;
+        --text-muted: #9ca3af;
+        --accent: #8b5cf6;
+        --border-soft: #374151;
+    }
+
+    body {
+        background: linear-gradient(135deg, #0f172a, #020617);
+        color: var(--text-main);
+    }
+
+    .hero-section {
+        background: linear-gradient(135deg, #8b5cf6, #4f46e5);
+        color: #fff;
+    }
+
+    .calendar-card {
+        background: var(--bg-card);
+    }
+
+    .calendar-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 8px;
+        text-align: center;
+    }
+
+    .calendar-day {
+        min-height: 90px;
+        background: var(--bg-soft);
+        border: 1px solid var(--border-soft);
+        border-radius: 12px;
+        padding: 8px;
+        position: relative;
+        transition: transform 0.12s ease, background 0.12s ease;
+        cursor: pointer;
+    }
+
+    .calendar-day:hover {
+        background: #2a3342;
+        transform: translateY(-2px);
+    }
+
+    .has-entry {
+        border-color: var(--accent);
+    }
+
+    .today-glow {
+        outline: 2px solid var(--accent);
+    }
+
+    .day-label {
+        font-weight: 700;
+        color: var(--text-main);
+    }
+
+    .entry-dots {
+        display: flex;
+        justify-content: center;
+        gap: 4px;
+        margin-top: 10px;
+    }
+
+    .dot {
+        width: 6px;
+        height: 6px;
+        background: var(--accent);
+        border-radius: 50%;
+    }
+
+    .empty {
+        background: transparent;
+        border: none;
+        cursor: default;
+    }
+</style>
+
+@code {
+    private List<JournalEntry> Entries = new();
+    private DateTime CurrentMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private List<JournalEntry>? EntriesToSelect;
+    private JournalEntry? viewingEntry, pendingEntry;
+    private bool IsPinPromptOpen;
+    private string EnteredPin = "";
+
+    private int DaysInMonth => DateTime.DaysInMonth(CurrentMonth.Year, CurrentMonth.Month);
+    private int OffsetDays => (int)CurrentMonth.DayOfWeek;
+
+    protected override void OnInitialized() => LoadData();
+
+    private void LoadData() => Entries = DbService.GetEntries() ?? new();
+
+    private void PrevMonth() => CurrentMonth = CurrentMonth.AddMonths(-1);
+    private void NextMonth() => CurrentMonth = CurrentMonth.AddMonths(1);
+    private void GoToToday() => CurrentMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+
+    private void HandleDateClick(List<JournalEntry> dayEntries)
+    {
+        if (!dayEntries.Any()) return;
+        if (dayEntries.Count > 1) EntriesToSelect = dayEntries;
+        else RequestView(dayEntries.First());
+    }
+
+    private void RequestView(JournalEntry entry)
+    {
+        EntriesToSelect = null;
+        if (!Security.IsPinSet()) viewingEntry = entry;
+        else { pendingEntry = entry; IsPinPromptOpen = true; EnteredPin = ""; }
+    }
+
+    private void CheckPin()
+    {
+        if (Security.VerifyPin(EnteredPin))
+        {
+            viewingEntry = pendingEntry;
+            IsPinPromptOpen = false;
+        }
+        else
+        {
+            JSRuntime.InvokeVoidAsync("alert", "Incorrect PIN");
+        }
+    }
+}

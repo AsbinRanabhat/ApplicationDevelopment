@@ -1,0 +1,353 @@
+@page "/journal"
+@using JournalApp.Models
+@using JournalApp.Services
+@inject DatabaseService DbService
+@inject NavigationManager NavManager
+@inject IJSRuntime JSRuntime
+@using Microsoft.AspNetCore.Components.Web
+
+<style>
+    :root {
+        --primary-indigo: #5856d6;
+        --soft-bg: #f2f2f7;
+        --border-color: #e5e5ea;
+    }
+
+    .main-canvas {
+        background-color: var(--soft-bg);
+        min-height: 100vh;
+        padding: 40px 20px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    .journal-card {
+        background: #ffffff;
+        border-radius: 28px;
+        max-width: 850px;
+        margin: 0 auto;
+        padding: 40px;
+        box-shadow: 0 4px 24px rgba(0,0,0,0.04);
+    }
+
+    .header-group {
+        border-bottom: 1px solid var(--border-color);
+        margin-bottom: 30px;
+        padding-bottom: 20px;
+    }
+
+    .header-group h1 {
+        font-weight: 800;
+        letter-spacing: -0.5px;
+        color: #1c1c1e;
+    }
+
+    .form-section-title {
+        font-size: 0.9rem;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        font-weight: 700;
+        color: #8e8e93;
+        margin-bottom: 12px;
+        display: block;
+    }
+
+    .input-minimal {
+        border: 1px solid var(--border-color);
+        border-radius: 14px;
+        padding: 14px;
+        font-size: 1.1rem;
+        background: #fafafa;
+        transition: all 0.2s ease;
+    }
+
+    .input-minimal:focus {
+        background: #fff;
+        border-color: var(--primary-indigo);
+        box-shadow: 0 0 0 4px rgba(88, 86, 214, 0.1);
+        outline: none;
+    }
+
+    /* Mood Selection Chips */
+    .mood-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+        gap: 10px;
+        background: #f9f9fb;
+        padding: 15px;
+        border-radius: 16px;
+    }
+
+    .chip {
+        padding: 10px 16px;
+        border-radius: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        text-align: center;
+        transition: 0.2s;
+        border: 1px solid transparent;
+        font-size: 0.9rem;
+    }
+
+    .chip-active-pos { background: #34c759; color: white; }
+    .chip-active-neu { background: #8e8e93; color: white; }
+    .chip-active-neg { background: #ff3b30; color: white; }
+    .chip-inactive { background: white; color: #1c1c1e; border-color: var(--border-color); }
+
+    /* Rich Text Area */
+    .editor-box {
+        border: 1px solid var(--border-color);
+        border-radius: 18px;
+        overflow: hidden;
+        margin-top: 10px;
+    }
+
+    .editor-toolbar {
+        background: #f2f2f7;
+        padding: 8px;
+        display: flex;
+        gap: 5px;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .tool-btn {
+        background: white;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        padding: 5px 12px;
+        font-size: 0.85rem;
+    }
+
+    .writing-area {
+        min-height: 350px;
+        padding: 20px;
+        font-size: 1.1rem;
+        line-height: 1.6;
+        outline: none;
+    }
+
+    /* Save Button */
+    .btn-submit {
+        background: var(--primary-indigo);
+        color: white;
+        border: none;
+        border-radius: 16px;
+        padding: 18px;
+        font-weight: 600;
+        font-size: 1.1rem;
+        width: 100%;
+        margin-top: 30px;
+        transition: opacity 0.2s;
+    }
+
+    .btn-submit:hover { opacity: 0.9; }
+</style>
+
+<div class="main-canvas">
+    <div class="journal-card">
+        <div class="header-group">
+            <h1>Journal</h1>
+            <p class="text-muted">Today is @EntryDate.ToString("dddd, MMMM dd")</p>
+        </div>
+
+        @if (!string.IsNullOrEmpty(Message))
+        {
+            <div class="alert @(IsError ? "alert-warning" : "alert-primary") rounded-4 mb-4 border-0">
+                @Message
+            </div>
+        }
+
+        <div class="mb-4">
+            <span class="form-section-title">Focus Point</span>
+            <input @bind="Title" class="w-100 input-minimal" placeholder="Title of your entry..." />
+        </div>
+
+        <div class="row mb-4">
+            <div class="col-md-5">
+                <span class="form-section-title">General Mood</span>
+                <select class="form-select input-minimal" @onchange="OnPrimaryChange">
+                    <option value="">Select Emotion</option>
+                    <option value="Positive">Positive</option>
+                    <option value="Neutral">Neutral</option>
+                    <option value="Negative">Negative</option>
+                </select>
+            </div>
+            <div class="col-md-7">
+                <span class="form-section-title">Details</span>
+                <div class="mood-grid">
+                    @if (string.IsNullOrEmpty(PrimaryMood))
+                    {
+                        <span class="text-muted small py-2">Select a category...</span>
+                    }
+                    else
+                    {
+                        @foreach (var mood in GetFilteredMoods())
+                        {
+                            <div class="chip @(SelectedSecondaryMoods.Contains(mood) ? GetActiveColorClass() : "chip-inactive")"
+                                 @onclick="() => ToggleSecondaryMood(mood)">
+                                @mood
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+
+        <div class="mb-4">
+            <span class="form-section-title">Categorization</span>
+            <div class="d-flex gap-2 mb-2">
+                <input type="text" class="form-control input-minimal py-2" style="font-size: 0.9rem;" 
+                       placeholder="Add tag..." @bind="TagInput" @onkeyup="HandleTagEnter" />
+                <button class="btn btn-dark rounded-pill px-4" @onclick="AddCustomTag">Add</button>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+                @foreach (var tag in SelectedTags)
+                {
+                    <span class="badge bg-light text-dark border p-2 px-3 rounded-pill">
+                        #@tag <i class="ms-1" style="cursor:pointer" @onclick="() => ToggleTag(tag)">×</i>
+                    </span>
+                }
+            </div>
+        </div>
+
+        <div class="mb-4">
+            <span class="form-section-title">Deep Dive</span>
+            <div class="editor-box">
+                <div class="editor-toolbar">
+                    <button class="tool-btn" @onclick='() => Format("bold")'><b>B</b></button>
+                    <button class="tool-btn" @onclick='() => Format("italic")'><i>I</i></button>
+                    <button class="tool-btn" @onclick='() => ApplyStyle("H2")'>Title</button>
+                    <button class="tool-btn" @onclick='() => Format("insertUnorderedList")'>List</button>
+                </div>
+                <div id="editor" contenteditable="true" class="writing-area" @oninput="UpdateContent"></div>
+            </div>
+        </div>
+
+        <button class="btn-submit" @onclick="SaveEntry" disabled="@IsProcessing">
+            @if (IsProcessing) { <span>Syncing...</span> }
+            else { <span>Archive Entry</span> }
+        </button>
+
+        <div class="text-center mt-4">
+            <button class="btn btn-link text-muted text-decoration-none small" @onclick='() => NavManager.NavigateTo("/calendar")'>History</button>
+            <span class="text-muted px-2">|</span>
+            <button class="btn btn-link text-muted text-decoration-none small" @onclick='() => NavManager.NavigateTo("/dashboard")'>Stats</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    // Logic remains identical to your original provided code for database/state compatibility
+    private string Title { get; set; } = "";
+    private string Content { get; set; } = "";
+    private string PrimaryMood { get; set; } = "";
+    private List<string> SelectedSecondaryMoods = new();
+    private string TagInput { get; set; } = "";
+    private List<string> SelectedTags = new();
+    private DateTime EntryDate { get; set; } = DateTime.Today;
+    private string Message { get; set; } = "";
+    private bool IsError;
+    private bool IsProcessing;
+
+    private readonly List<string> PositiveOptions = new() { "Happy", "Grateful", "Relaxed", "Excited" };
+    private readonly List<string> NeutralOptions = new() { "Calm", "Bored", "Thoughtful" };
+    private readonly List<string> NegativeOptions = new() { "Sad", "Stressed", "Angry" };
+
+    private void OnPrimaryChange(ChangeEventArgs e)
+    {
+        PrimaryMood = e.Value?.ToString() ?? "";
+        SelectedSecondaryMoods.Clear();
+    }
+
+    private string GetActiveColorClass() => PrimaryMood switch
+    {
+        "Positive" => "chip-active-pos",
+        "Neutral" => "chip-active-neu",
+        "Negative" => "chip-active-neg",
+        _ => "chip-active-neu"
+    };
+
+    private List<string> GetFilteredMoods() => PrimaryMood switch
+    {
+        "Positive" => PositiveOptions,
+        "Neutral" => NeutralOptions,
+        "Negative" => NegativeOptions,
+        _ => new List<string>()
+    };
+
+    private void ToggleSecondaryMood(string mood)
+    {
+        if (SelectedSecondaryMoods.Contains(mood)) SelectedSecondaryMoods.Remove(mood);
+        else SelectedSecondaryMoods.Add(mood);
+    }
+
+    private void ToggleTag(string tag)
+    {
+        if (SelectedTags.Contains(tag)) SelectedTags.Remove(tag);
+        else SelectedTags.Add(tag);
+    }
+
+    private void AddCustomTag()
+    {
+        if (!string.IsNullOrWhiteSpace(TagInput))
+        {
+            var clean = TagInput.Trim().Replace("#", "");
+            if (!SelectedTags.Contains(clean)) SelectedTags.Add(clean);
+            TagInput = "";
+        }
+    }
+
+    private void HandleTagEnter(KeyboardEventArgs e) { if (e.Key == "Enter") AddCustomTag(); }
+
+    private async Task Format(string command, string value = null) =>
+        await JSRuntime.InvokeVoidAsync("eval", $"document.execCommand('{command}', false, {(value == null ? "null" : $"'{value}'")})");
+
+    private async Task ApplyStyle(string tag) => await Format("formatBlock", tag);
+
+    private async Task UpdateContent() =>
+        Content = await JSRuntime.InvokeAsync<string>("eval", "document.getElementById('editor').innerHTML");
+
+    private async Task SaveEntry()
+    {
+        await UpdateContent();
+        if (string.IsNullOrWhiteSpace(Title) || string.IsNullOrWhiteSpace(Content) || string.IsNullOrWhiteSpace(PrimaryMood))
+        {
+            ShowMessage("Incomplete fields.", true);
+            return;
+        }
+
+        IsProcessing = true;
+        try
+        {
+            if (DbService.GetEntryByDate(EntryDate.Date) != null)
+            {
+                ShowMessage("Entry already exists for today.", true);
+                IsProcessing = false;
+                return;
+            }
+
+            var entry = new JournalEntry
+            {
+                Title = Title,
+                Content = Content,
+                PrimaryMood = PrimaryMood + (SelectedSecondaryMoods.Any() ? ": " + string.Join(", ", SelectedSecondaryMoods) : ""),
+                CreatedAt = EntryDate.Date,
+                Category = "Personal"
+            };
+
+            DbService.AddEntry(entry);
+            ShowMessage("Entry saved successfully.", false);
+            await ClearForm();
+        }
+        catch (Exception ex) { ShowMessage("Error: " + ex.Message, true); }
+        finally { IsProcessing = false; }
+    }
+
+    private async Task ClearForm()
+    {
+        Title = ""; Content = ""; PrimaryMood = ""; SelectedTags.Clear(); SelectedSecondaryMoods.Clear();
+        await JSRuntime.InvokeVoidAsync("eval", "document.getElementById('editor').innerHTML = ''");
+        StateHasChanged();
+    }
+
+    private void ShowMessage(string text, bool isError) { Message = text; IsError = isError; StateHasChanged(); }
+}
